@@ -1,6 +1,6 @@
 """Constrained decoding: decide which tokens may come next."""
 
-from typing import Dict, List
+from typing import Dict, List, Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -20,12 +20,20 @@ def string_end(text: str, state: int) -> int:
                 return INVALID
             state = NORMAL
         elif char == '"':
-            return DONE if index == len(text) - 1 else INVALID
+            return DONE  # anything after the quote is cut off
         elif char == "\\":
             state = ESCAPE
         elif ord(char) < 32:
             return INVALID
     return state
+
+
+def cut_at_quote(text: str, state: int) -> str:
+    """Keep a token's text up to the quote that closes the string."""
+    for end in range(1, len(text) + 1):
+        if string_end(text[:end], state) == DONE:
+            return text[:end]
+    return text
 
 
 class TokenTable(BaseModel):
@@ -35,8 +43,8 @@ class TokenTable(BaseModel):
 
     size: int
     by_text: Dict[str, List[int]]
-    string_ok: Dict[int, np.ndarray]
-    string_next: Dict[int, np.ndarray]
+    string_ok: Dict[int, np.ndarray[Any, Any]]
+    string_next: Dict[int, np.ndarray[Any, Any]]
 
     @classmethod
     def build(cls, vocab: Vocabulary, size: int) -> "TokenTable":
@@ -45,7 +53,7 @@ class TokenTable(BaseModel):
         for token_id, text in vocab.texts.items():
             if text and token_id < size:
                 by_text.setdefault(text, []).append(token_id)
-        nxt: Dict[int, np.ndarray] = {}
+        nxt: Dict[int, np.ndarray[Any, Any]] = {}
         for state in (NORMAL, ESCAPE):
             ends = np.full(size, INVALID, dtype=np.int8)
             for text, ids in by_text.items():
@@ -57,7 +65,7 @@ class TokenTable(BaseModel):
         return cls(size=size, by_text=by_text, string_ok=ok,
                    string_next=nxt)
 
-    def mask_for(self, texts: List[str]) -> np.ndarray:
+    def mask_for(self, texts: List[str]) -> np.ndarray[Any, Any]:
         """Boolean mask that allows exactly the tokens with these texts."""
         mask = np.zeros(self.size, dtype=bool)
         for text in texts:
@@ -72,7 +80,7 @@ class ChoiceState(BaseModel):
     targets: List[str]
     text: str = ""
 
-    def allowed(self, table: TokenTable) -> np.ndarray:
+    def allowed(self, table: TokenTable) -> np.ndarray[Any, Any]:
         """Tokens that keep the text a prefix of some target."""
         pieces: List[str] = []
         for target in self.targets:
@@ -104,7 +112,7 @@ class StringState(BaseModel):
     text: str = ""
     state: int = NORMAL
 
-    def allowed(self, table: TokenTable) -> np.ndarray:
+    def allowed(self, table: TokenTable) -> np.ndarray[Any, Any]:
         """Tokens that keep the string valid (may include the closing)."""
         return table.string_ok[self.state]
 
@@ -147,7 +155,7 @@ class NumberState(BaseModel):
             return list(DIGITS)
         return list(DIGITS) + (["."] if self.allow_fraction else [])
 
-    def allowed(self, table: TokenTable) -> np.ndarray:
+    def allowed(self, table: TokenTable) -> np.ndarray[Any, Any]:
         """Single digits, sign, dot, and the stop token when possible."""
         chars = self._next_chars()
         if self._can_stop():
@@ -166,7 +174,7 @@ class NumberState(BaseModel):
         return ("" if self._can_stop() else "0") + self.stop
 
 
-def pick_token(logits: List[float], mask: np.ndarray) -> int:
+def pick_token(logits: List[float], mask: np.ndarray[Any, Any]) -> int:
     """Set forbidden logits to -inf and return the best remaining id."""
     if len(logits) != len(mask):
         raise ValueError("logits and token table have different sizes")
